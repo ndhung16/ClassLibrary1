@@ -15,45 +15,93 @@ namespace ClassLibrary1
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             UIDocument uidoc = commandData.Application.ActiveUIDocument;
+            ICollection<ElementId> ids = uidoc.Selection.GetElementIds();
             Document doc = uidoc.Document;
 
-            Transaction trans = new Transaction(doc);
-            trans.Start("instance binding");
+            string modelPath = doc.PathName;
+            if (string.IsNullOrEmpty(modelPath))
+            {
+                MessageBox.Show("Vui lòng lưu file Revit (.rvt) trước khi xuất dữ liệu!");
+                return Result.Cancelled;
+            }
 
-            FileStream fileStream = File.Create("D:\\ ShareParameter .txt");
-            fileStream.Close();
+            string outputPath = modelPath.Replace(doc.Title + ".rvt", "Result_Column.txt");
 
-            doc.Application.SharedParametersFilename = "D:\\ ShareParameter .txt";
-            DefinitionFile defFile = doc.Application.OpenSharedParameterFile();
-            bool bindResult = SetNewParameterToTypeWall(uidoc.Application, defFile);
+            using (StreamWriter sw = new StreamWriter(outputPath))
+            {
+                sw.WriteLine("ElementId\tb (mm)\th (mm)\tVolume (m3)\tLength (mm)");
 
-            if (bindResult== true)
-                MessageBox.Show("Successfully add the new parameter \"Note\" by instance binding!");
-            trans.Commit();
+                foreach (ElementId elemId in ids)
+                {
+                    Element elem = doc.GetElement(elemId);
+                    FamilyInstance column = elem as FamilyInstance;
+
+                    // Lọc đối tượng Cột kết cấu (Structural Columns) hoặc Cột kiến trúc (Columns)
+                    if (column != null && column.Category != null &&
+                        (column.Category.Id == new ElementId(BuiltInCategory.OST_StructuralColumns) ||
+                         column.Category.Id == new ElementId(BuiltInCategory.OST_Columns)))
+                    {
+                        double b = findDimension(column, doc, "b", "Width");
+                        double h = findDimension(column, doc, "h", "Depth");
+                        double volume = findVolume(column);
+                        double length = findLength(column);
+
+                        sw.WriteLine($"{column.Id}\t{b:F0}\t{h:F0}\t{volume:F3}\t{length:F0}");
+                    }
+                }
+            }
+
+            MessageBox.Show("Đã lưu file dữ liệu của cột thành công!");
             return Result.Succeeded;
-
         }
-        public bool SetNewParameterToTypeWall(UIApplication app, DefinitionFile myDefinitionFile)
+
+        // Lấy kích thước b hoặc h (nằm trong Type Parameter) và đổi từ feet sang mm
+        private double findDimension(FamilyInstance column, Document doc, string paramName, string fallbackName)
         {
-            DefinitionGroups myGroups = myDefinitionFile.Groups;
-            DefinitionGroup myGroup = myGroups.Create("Revit API Course");
+            ElementType columnType = doc.GetElement(column.GetTypeId()) as ElementType;
+            Parameter param = columnType?.LookupParameter(paramName) ?? columnType?.LookupParameter(fallbackName);
 
-            ExternalDefinitionCreationOptions Option = new ExternalDefinitionCreationOptions("Note", SpecTypeId.String.Text);
-            Definition myDefinition_CompanyName = myGroup.Definitions.Create(Option);
+            // Dự phòng nếu Family tạo b, h là Instance Parameter
+            if (param == null)
+            {
+                param = column.LookupParameter(paramName) ?? column.LookupParameter(fallbackName);
+            }
 
-            CategorySet myCategories = app.Application.Create.NewCategorySet();
+            if (param != null && param.HasValue)
+            {
+                return param.AsDouble() * 304.8; // Đổi feet -> mm
+            }
+            return 0.0;
+        }
 
-            Category myCategory = Category.GetCategory(app.ActiveUIDocument.Document, BuiltInCategory.OST_Walls);
-            myCategories.Insert(myCategory);
+        // Lấy thể tích V và đổi từ cubic feet (ft³) sang m³
+        private double findVolume(Element elem)
+        {
+            Parameter param = elem.get_Parameter(BuiltInParameter.HOST_VOLUME_COMPUTED) ?? elem.LookupParameter("Volume");
+            if (param != null && param.HasValue)
+            {
+                return param.AsDouble() * 0.0283168466; // Đổi ft³ -> m³
+            }
+            return 0.0;
+        }
 
-            InstanceBinding instanceBinding = app.Application.Create.NewInstanceBinding(myCategories);
+        // Lấy chiều cao/dài của cột và đổi từ feet sang mm
+        private double findLength(Element elem)
+        {
+            Parameter param = elem.get_Parameter(BuiltInParameter.INSTANCE_LENGTH_PARAM) ?? elem.LookupParameter("Length");
+            if (param != null && param.HasValue)
+            {
+                return param.AsDouble() * 304.8; // Đổi feet -> mm
+            }
 
-            BindingMap bindingMap = app.ActiveUIDocument.Document.ParameterBindings;
-            bool typeBindOK = bindingMap.Insert(myDefinition_CompanyName, instanceBinding, GroupTypeId.Text);
-            return typeBindOK;
-
-
-
+            // Dự phòng nếu Family cột không có tham số Length: lấy chiều cao qua BoundingBox
+            BoundingBoxXYZ bbox = elem.get_BoundingBox(null);
+            if (bbox != null)
+            {
+                return (bbox.Max.Z - bbox.Min.Z) * 304.8;
+            }
+            return 0.0;
         }
     }
 }
+
