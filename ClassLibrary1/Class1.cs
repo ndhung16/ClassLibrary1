@@ -1,11 +1,12 @@
 ﻿using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Structure;
 using Autodesk.Revit.UI;
 using System.Collections.Generic;
 using System.Text;
 using System.Windows.Forms;
 
-namespace ClassLibrary1 
+namespace ClassLibrary1
 
 {
     [Autodesk.Revit.Attributes.Transaction(Autodesk.Revit.Attributes.TransactionMode.Manual)]
@@ -15,37 +16,44 @@ namespace ClassLibrary1
         {
             UIDocument uidoc = commandData.Application.ActiveUIDocument;
             Document doc = uidoc.Document;
-            FilteredElementCollector collector = new FilteredElementCollector(doc);
-            //ElementCategoryFilter filter = new ElementCategoryFilter(BuiltInCategory.OST_StructuralColumns);
-            ElementCategoryFilter filter = new ElementCategoryFilter(BuiltInCategory.OST_Walls);
 
-            IList<Element> columnList = collector.WherePasses(filter).WhereElementIsNotElementType().ToElements();
-            //StringBuilder output = new StringBuilder("Tất cả các Structural Column trong BIM model :"+columnList.Count()+"\r\n");
-            StringBuilder output = new StringBuilder("Tất cả các Walls trong BIM model :" + columnList.Count() + "\r\n");
+            Transaction trans = new Transaction(doc);
+            trans.Start("instance binding");
 
-            foreach (Element e1 in columnList)
-            {
-                string elemName = e1.Id.ToString() + "\n";
-                ElementType type = doc.GetElement(e1.GetTypeId()) as ElementType;
-                AnalyticalMember analyticalMember =doc.GetElement(e1.Id) as AnalyticalMember;
-                Parameter h1 = type.LookupParameter("Width");
-                double hh1 = ChangeUnitFeetToMillimeter(h1.AsDouble());
-                //Parameter b = type.LookupParameter("b");
-                //double bb1 = ChangeUnitFeetToMillimeter(b.AsDouble());
-                elemName = elemName + "Width = " + hh1.ToString() + "\n";
-                //elemName = elemName + "b = " + bb1.ToString() + "\n";
-                output.Append(elemName);
-                output.AppendLine();
-            }
-            MessageBox.Show(output.ToString());
+            FileStream fileStream = File.Create("D:\\ ShareParameter .txt");
+            fileStream.Close();
+
+            doc.Application.SharedParametersFilename = "D:\\ ShareParameter .txt";
+            DefinitionFile defFile = doc.Application.OpenSharedParameterFile();
+            bool bindResult = SetNewParameterToTypeWall(uidoc.Application, defFile);
+
+            if (bindResult== true)
+                MessageBox.Show("Successfully add the new parameter \"Note\" by instance binding!");
+            trans.Commit();
             return Result.Succeeded;
-        }
-        static double ChangeUnitFeetToMillimeter(double Value)
-        {
-            double value;
-            value = Math.Round(UnitUtils.Convert(Value, DisplayUnitType.DUT_DECIMAL_FEET, DisplayUnitType.DUT_MILLIMETERS), 2);
-            return value;
-        }
 
+        }
+        public bool SetNewParameterToTypeWall(UIApplication app, DefinitionFile myDefinitionFile)
+        {
+            DefinitionGroups myGroups = myDefinitionFile.Groups;
+            DefinitionGroup myGroup = myGroups.Create("Revit API Course");
+
+            ExternalDefinitionCreationOptions Option = new ExternalDefinitionCreationOptions("Note", SpecTypeId.String.Text);
+            Definition myDefinition_CompanyName = myGroup.Definitions.Create(Option);
+
+            CategorySet myCategories = app.Application.Create.NewCategorySet();
+
+            Category myCategory = Category.GetCategory(app.ActiveUIDocument.Document, BuiltInCategory.OST_Walls);
+            myCategories.Insert(myCategory);
+
+            InstanceBinding instanceBinding = app.Application.Create.NewInstanceBinding(myCategories);
+
+            BindingMap bindingMap = app.ActiveUIDocument.Document.ParameterBindings;
+            bool typeBindOK = bindingMap.Insert(myDefinition_CompanyName, instanceBinding, GroupTypeId.Text);
+            return typeBindOK;
+
+
+
+        }
     }
 }
